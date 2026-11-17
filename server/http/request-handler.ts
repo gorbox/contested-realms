@@ -240,6 +240,13 @@ export function createRequestHandler(deps: RequestHandlerDeps) {
       const u = new URL((req && req.url) || "/", "http://localhost");
       const pathname = u.pathname;
 
+      // Socket.IO / Engine.IO owns these paths. The engine.io request listener
+      // is attached before this handler and handles them directly; if we also
+      // respond here we 404 the handshake and double-write (ERR_HTTP_HEADERS_SENT).
+      if (pathname === "/socket.io" || pathname.startsWith("/socket.io/")) {
+        return;
+      }
+
       // Health endpoints
       if (
         pathname === "/healthz" ||

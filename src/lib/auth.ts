@@ -106,7 +106,9 @@ const discordClientId = process.env.DISCORD_CLIENT_ID;
 const discordClientSecret = process.env.DISCORD_CLIENT_SECRET;
 
 if (!discordClientId || !discordClientSecret) {
-  throw new Error("Discord OAuth credentials are not configured");
+  console.warn(
+    "DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET are not configured; Discord sign-in is disabled.",
+  );
 }
 
 const emailFrom = process.env.EMAIL_FROM;
@@ -276,17 +278,21 @@ const providers = [
         }),
       ]
     : []),
-  DiscordProvider({
-    clientId: discordClientId,
-    clientSecret: discordClientSecret,
-    // Discord now returns `iss` on the OAuth redirect (RFC 9207); openid-client
-    // rejects the callback unless the issuer is configured to match.
-    issuer: "https://discord.com",
-    authorization: {
-      params: { scope: "identify email guilds" },
-    },
-    allowDangerousEmailAccountLinking: true,
-  }),
+  ...(discordClientId && discordClientSecret
+    ? [
+        DiscordProvider({
+          clientId: discordClientId,
+          clientSecret: discordClientSecret,
+          // Discord now returns `iss` on the OAuth redirect (RFC 9207); openid-client
+          // rejects the callback unless the issuer is configured to match.
+          issuer: "https://discord.com",
+          authorization: {
+            params: { scope: "identify email guilds" },
+          },
+          allowDangerousEmailAccountLinking: true,
+        }),
+      ]
+    : []),
   CredentialsProvider({
     id: "passkey",
     name: "Passkey",
