@@ -51,6 +51,15 @@ export function withSfxSource<T>(source: SfxSource, fn: () => T): T {
   }
 }
 
+/**
+ * Current source tag for the in-flight store update. Exposed so visual
+ * effects (floating combat text, impact VFX) can suppress cosmetic
+ * re-projections ("silent") exactly like the sound director does.
+ */
+export function currentSfxSource(): SfxSource {
+  return activeSource;
+}
+
 // ─── Diff ────────────────────────────────────────────────────────────────
 
 /** The parts of the game state the director reads. */

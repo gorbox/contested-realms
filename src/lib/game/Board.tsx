@@ -22,6 +22,7 @@ import BoardCursorLayer from "@/lib/game/components/BoardCursorLayer";
 import { BoardDragGhost } from "@/lib/game/components/BoardDragGhost";
 import { BoardEnvironment } from "@/lib/game/components/BoardEnvironment";
 import BoardPingLayer from "@/lib/game/components/BoardPingLayer";
+import { CombatFxLayer } from "@/lib/game/components/CombatFxLayer";
 import { BoardTile } from "@/lib/game/components/BoardTile";
 import CpuFieldTargets from "@/lib/game/components/CpuFieldTargets";
 import { DraggingSiteGhost } from "@/lib/game/components/DraggingSiteGhost";
@@ -1645,6 +1646,7 @@ export default function Board({
 
       {/* Board ping markers */}
       {enableBoardPings ? <BoardPingLayer /> : null}
+      <CombatFxLayer />
 
       {/* Remote cursors */}
       <BoardCursorLayer />
