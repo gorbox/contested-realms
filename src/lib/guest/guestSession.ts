@@ -46,6 +46,25 @@ function toProfile(raw: unknown): GuestProfile | null {
     : null;
 }
 
+// A friendly, anonymous display name for visitors who never signed in. Kept
+// short enough for the server's sanitizer (2-24 chars) and unique-looking so
+// players can tell each other apart in a lobby.
+const AUTO_GUEST_ADJECTIVES = [
+  "Quick", "Bold", "Clever", "Brave", "Swift", "Calm",
+  "Fierce", "Lucky", "Nimble", "Wise",
+];
+const AUTO_GUEST_NOUNS = [
+  "Fox", "Hawk", "Wolf", "Bear", "Lynx", "Raven",
+  "Drake", "Otter", "Owl", "Elk",
+];
+function autoGuestName(): string {
+  const pick = (arr: readonly string[]) =>
+    arr[Math.floor(Math.random() * arr.length)];
+  return `${pick(AUTO_GUEST_ADJECTIVES)}${pick(AUTO_GUEST_NOUNS)}${Math.floor(
+    100 + Math.random() * 900,
+  )}`;
+}
+
 /** Fetch the current guest profile once; later calls share the same promise. */
 export function loadGuestSession(): Promise<void> {
   if (loadPromise) return loadPromise;
@@ -56,7 +75,19 @@ export function loadGuestSession(): Promise<void> {
         credentials: "include",
       });
       const data = res.ok ? await res.json() : null;
-      setState({ status: "ready", guest: toProfile(data?.guest) });
+      const guest = toProfile(data?.guest);
+      // Zero-sign-in play: an anonymous visitor (no account, no guest cookie)
+      // silently becomes a guest, so the lobby/draft/tournament pages never
+      // show a name gate. Signed-in users keep their account as the identity.
+      if (!guest && data?.signedIn === false) {
+        try {
+          await createGuestSession(autoGuestName());
+          return; // createGuestSession already stored the new guest
+        } catch {
+          // Fall through to the anonymous state rather than crash the page.
+        }
+      }
+      setState({ status: "ready", guest });
     } catch {
       setState({ status: "ready", guest: null });
     }

@@ -16,11 +16,12 @@ export const dynamic = "force-dynamic";
 // GET /api/guest/session -> { guest: { id, name } | null }
 export async function GET() {
   const session = await getServerAuthSession();
-  if (session?.user) {
+  const signedIn = !!session?.user;
+  if (signedIn) {
     // Signing in retires the guest identity for good: leaving the cookie in
     // place would let the guest name resurface (and would come back on sign
     // out), so it is cleared the first time we see an account here.
-    const res = NextResponse.json({ guest: null });
+    const res = NextResponse.json({ guest: null, signedIn: true });
     res.cookies.set(GUEST_COOKIE_NAME, "", {
       ...guestCookieOptions(),
       maxAge: 0,
@@ -28,7 +29,9 @@ export async function GET() {
     return res;
   }
   const guest = await readGuestSession();
-  return NextResponse.json({ guest });
+  // `signedIn: false` lets the client distinguish "anonymous, mint a guest"
+  // from "already signed in, leave the identity alone" when no guest exists.
+  return NextResponse.json({ guest, signedIn: false });
 }
 
 // POST /api/guest/session { name } -> creates (or renames) the guest identity.
