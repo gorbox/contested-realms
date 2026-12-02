@@ -8,7 +8,16 @@ import CpuCardPick from "@/components/game/CpuCardPick";
 import { cardImage } from "@/components/game/CpuPlayReveal";
 import { RcButton } from "@/components/ui/rc-button";
 import { tokenForEngineId } from "@/lib/engine-mode/actionPaths";
-import { areaFootprints, edgeFootprints, edgeToken, type EngineEdge, permutationPlacements, swapSlots } from "@/lib/engine-mode/areaPrompt";
+import {
+  areaFootprints,
+  edgeFootprints,
+  edgeToken,
+  type EngineEdge,
+  permutationPlacements,
+  type Placement,
+  placementPicks,
+  swapSlots,
+} from "@/lib/engine-mode/areaPrompt";
 import { cardRefFor, useCardIndexReady } from "@/lib/engine-mode/cardIndex";
 import {
   BOARD_DIRECTIONS,
@@ -21,7 +30,7 @@ import {
 } from "@/lib/engine-mode/coords";
 import { seatKey } from "@/lib/engine-mode/projection";
 import { useEngineSession } from "@/lib/engine-mode/session";
-import { useCpuBoardPicker } from "@/lib/game/cpu/boardPicker";
+import { type PickMode, useCpuBoardPicker } from "@/lib/game/cpu/boardPicker";
 import type { ArrowDirection } from "@/lib/game/cpu/fieldTargets";
 import { dirToken, handToken, pileToken } from "@/lib/game/cpu/pickTokens";
 import { useGameStore } from "@/lib/game/store";
@@ -57,6 +66,8 @@ export interface PromptData {
    */
   edgeSelect?: boolean;
   edges?: EngineEdge[];
+  /** teleportPlace: the ways an oversized unit can land (each with the squares it would cover) */
+  placements?: Placement[];
   /** sitePermutation: the area's squares that may actually move (an immovable site is a fixed point) */
   movable?: { x: number; y: number }[];
   /** sitePermutation: what currently stands on each square of the area */
@@ -344,6 +355,8 @@ function useBoardPick(
     sources?: string[];
     /** tile token -> the squares picking it would cover, previewed under the pointer */
     areas?: Record<string, string[]>;
+    /** what the pick is for, when the board colours it differently (defenders) */
+    mode?: PickMode;
   },
 ) {
   const tokenKey = tokens.join("|");
@@ -358,9 +371,10 @@ function useBoardPick(
     picker.setGlow(request, glow, extra?.sources ?? []);
     if (labels) picker.setLabels(request, labels);
     if (extra?.areas) picker.setAreas(request, extra.areas);
+    if (extra?.mode) picker.setMode(request, extra.mode);
     // configure/setGlow/setLabels/setAreas read the arrays once; the keys capture their contents
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [request, tokenKey, glowKey, labelKey, sourceKey, areaKey]);
+  }, [request, tokenKey, glowKey, labelKey, sourceKey, areaKey, extra?.mode]);
   useEffect(
     () =>
       useCpuBoardPicker.subscribe((state, prev) => {
@@ -525,6 +539,23 @@ function PromptView({ game, prompt: rawPrompt }: { game: EngineState; prompt: Pr
         </SinglePick>
       );
     }
+    case "teleportPlace": {
+      const placements = data.placements ?? [];
+      const picks = placementPicks(placements, viewer);
+      if (picks) return <PlacementPick prompt={prompt} picks={picks} onSend={send} />;
+      // footprints that share every tile: name each by the tiles it covers
+      return (
+        <PromptDialog title={prompt.title} hint="Choose where it lands.">
+          <div className="flex flex-wrap justify-center gap-2 pt-2">
+            {placements.map((placement, i) => (
+              <RcButton key={i} variant="outline" size="sm" onClick={() => send(i)}>
+                {footprintLabel(placement, viewer)}
+              </RcButton>
+            ))}
+          </div>
+        </PromptDialog>
+      );
+    }
     case "defend":
     case "chooseTargets": {
       const ids = data.candidates ?? [];
@@ -544,6 +575,7 @@ function PromptView({ game, prompt: rawPrompt }: { game: EngineState; prompt: Pr
           // had nothing but an unlabelled Confirm at zero picks.
           declineLabel={prompt.kind === "chooseTargets" && data.upTo ? (data.skipLabel ?? "None") : null}
           kind={data.kind}
+          mode={prompt.kind === "defend" ? "defend" : null}
           onConfirm={send}
         >
           {autoButton}
@@ -796,6 +828,7 @@ function MultiPick({
   confirmLabel,
   declineLabel,
   kind,
+  mode = null,
   onConfirm,
   children,
 }: {
@@ -812,6 +845,8 @@ function MultiPick({
   declineLabel?: string | null;
   /** the engine's `data.kind`, so the hint names what is being clicked */
   kind?: string;
+  /** `defend`: the candidates are lit in the defenders' colour and the hint says so */
+  mode?: PickMode;
   onConfirm: (ids: string[]) => void;
   children?: React.ReactNode;
 }) {
@@ -851,10 +886,10 @@ function MultiPick({
     },
     [ids, tokenOf, toggleId, min, max, onConfirm],
   );
-  useBoardPick(`${request}:${chosen.join(",")}`, ids.map(tokenOf), chosen.map(tokenOf), toggle);
+  useBoardPick(`${request}:${chosen.join(",")}`, ids.map(tokenOf), chosen.map(tokenOf), toggle, undefined, mode ? { mode } : undefined);
   const ready = chosen.length >= min && chosen.length <= max;
   return (
-    <PromptBanner title={title} hint={pickHint(kind, !!declineLabel)} counter={`${chosen.length}/${max}`}>
+    <PromptBanner title={title} hint={mode === "defend" ? DEFEND_HINT : pickHint(kind, !!declineLabel)} counter={`${chosen.length}/${max}`}>
       <TwinChoice
         twins={twins}
         labelOf={labelOf}
@@ -881,6 +916,9 @@ function MultiPick({
     </PromptBanner>
   );
 }
+
+/** Defenders are lit in their own colour (toneColors' defend mode), not the usual target amber. */
+const DEFEND_HINT = "Click the highlighted units to send them to defend; click one again to call it back.";
 
 /** What the player is clicking: the engine tells us with `data.kind`. */
 function pickHint(kind: string | undefined, declinable: boolean): string {
@@ -1256,6 +1294,48 @@ function NameCard({
  * re-keying the request on hover would reconfigure the board, and `configure` clears `hovered`
  * — the preview would clear itself on the frame it appeared.
  */
+/** "Tiles 7, 8, 12, 13": a footprint named the way the log names squares. */
+function footprintLabel(placement: Placement, viewer: ViewerSeat): string {
+  const tiles = placement.squares.map((sq) => tileNumberOf(engineCellKey(sq.x, sq.y, viewer))).sort((a, b) => a - b);
+  return `Tiles ${tiles.join(", ")}`;
+}
+
+/**
+ * Where an oversized unit lands (the engine's teleportPlace prompt): each placement is a tile only it
+ * covers, its whole footprint lit under the pointer — the same picking as a two-by-two area.
+ */
+function PlacementPick({
+  prompt,
+  picks,
+  onSend,
+}: {
+  prompt: Prompt;
+  picks: NonNullable<ReturnType<typeof placementPicks>>;
+  onSend: (choice: unknown) => void;
+}) {
+  const hovered = useCpuBoardPicker((picker) => picker.hovered);
+  const onPick = useMemo(
+    () => (token: string) => {
+      const index = picks.index[token];
+      if (index !== undefined) onSend(index);
+    },
+    [picks, onSend],
+  );
+  useBoardPick(`engine-prompt:${prompt.id}`, picks.tokens, [], onPick, undefined, { areas: picks.areas });
+  const preview = hovered ? (picks.areas[hovered] ?? []) : [];
+  return (
+    <PromptBanner
+      title={prompt.title}
+      hint={
+        preview.length
+          ? `Lands on tiles ${preview.map(tileNumberOf).sort((a, b) => a - b).join(", ")}.`
+          : "Hover a highlighted square to see where it would land, then click it."
+      }
+      counter={`${picks.tokens.length} ways`}
+    />
+  );
+}
+
 function AreaPick({
   prompt,
   game,
